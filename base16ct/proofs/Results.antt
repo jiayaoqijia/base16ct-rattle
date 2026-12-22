@@ -1,0 +1,58 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a contract of the form "this result, or that error" gives to its caller.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌
+from Rattle.base16ct.specs use all_digits, bytes, decode, decode_vec, fits
+from Rattle.base16ct.types use Error, InvalidEncoding, InvalidLength
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ok-case : {R : Type 0} (d : Result (List ℕ) Error) (r : Result R Error) (f : R) (P : R → List ℕ → Type 0)
+    → elim d [ | Ok b ↦ elim r [ Ok t ↦ P t b | Err _ ↦ ⊥ ] | Err e ↦ r ≡ Err e ]
+    → r ≡ Ok f
+    → (b : List ℕ) × (d ≡ Ok b) × P f b
+ok-case (Ok b) r f P given is = (b, refl, subst (λ x. elim x [ Ok t ↦ P t b | Err _ ↦ ⊥ ]) is given)
+ok-case (Err e) r f P given is = absurd (cc only (given, is))
+
+pub err-case : {R : Type 0} (d : Result (List ℕ) Error) (r : Result R Error) (e : Error) (P : R → List ℕ → Type 0)
+    → elim d [ | Ok b ↦ elim r [ Ok t ↦ P t b | Err _ ↦ ⊥ ] | Err e ↦ r ≡ Err e ]
+    → r ≡ Err e
+    → d ≡ Err e
+err-case (Ok b) r e P given is = absurd (subst (λ x. elim x [ Ok t ↦ P t b | Err _ ↦ ⊥ ]) is given)
+err-case (Err e') r e P given is = ap Err (cc only (given, is))
+
+ok-parts : (f g : Bool) (bs b : List ℕ)
+    → cond f (cond g (Ok bs) (Err InvalidEncoding)) (Err InvalidLength) ≡ Ok b
+    → (f ≡ true) × (b ≡ bs)
+ok-parts true true bs b e = (refl, cc only e)
+ok-parts true false bs b e = absurd (cc only e)
+ok-parts false g bs b e = absurd (cc only e)
+
+pub decode-ok : (value : ℕ → ℕ) (room : ℕ) (text b : List ℕ) → decode value room text ≡ Ok b
+    → (fits room text ≡ true) × (b ≡ bytes value text)
+decode-ok value room text b is = ok-parts (fits room text) (all_digits value text) (bytes value text) b is
+
+-- `decoded_len` refused the text.
+pub refused-at : (value : ℕ → ℕ) (text : List ℕ) (r : Result ℕ Error) (e : Error) (b : Bool)
+    → eqb (length text % 2) 0 ≡ b
+    → cond b (r ≡ Ok (length text / 2)) (r ≡ Err InvalidLength)
+    → r ≡ Err e
+    → Err e ≡ decode_vec value text
+unfolding fits
+refused-at value text r e true _ ok err = absurd (cc only (ok, err))
+refused-at value text r e false odd bad err = rw odd (cc only (bad, err))
+
+-- `decoded_len` took the text.
+pub taken-at : (text : List ℕ) (r : Result ℕ Error) (size : ℕ) (b : Bool)
+    → eqb (length text % 2) 0 ≡ b
+    → cond b (r ≡ Ok (length text / 2)) (r ≡ Err InvalidLength)
+    → r ≡ Ok size
+    → (length text % 2 ≡ 0) × (size ≡ length text / 2)
+taken-at text r size true even ok is = (grind (even), cc only (ok, is))
+taken-at text r size false odd bad is = absurd (cc only (bad, is))

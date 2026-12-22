@@ -1,0 +1,28 @@
+// Copyright 2026 The base16ct-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Base 16 in either case, and also in both: only decoding.
+
+use crate::Error;
+
+/// Reads the text into the start of `dst`, and gives that part of `dst`, as `lower::decode` does. The digits can be
+/// in either case.
+pub fn decode<T: AsRef<[u8]> + Copy>(src: T, dst: &mut [u8]) -> Result<&[u8], Error>
+    ensures {
+        (text : List ℕ) × T-AsSlice.as_ref_gives src text
+        × elim (specs.decode specs.value_mixed (length dst.old) text) [
+            | Ok bytes ↦ elim result [ Ok out ↦ out.now ≡ bytes | Err _ ↦ ⊥ ]
+            | Err error ↦ result ≡ Err error
+          ]
+        × (dst.new ≡ specs.after_decode specs.value_mixed text dst.old)
+    }
+{
+    crate::decode_inner(2, src.as_ref(), dst)
+}
+
+/// The bytes of the text, in a new vector.
+pub fn decode_vec<T: AsRef<[u8]> + Copy>(input: T) -> Result<Vec<u8>, Error>
+    ensures { (text : List ℕ) × T-AsSlice.as_ref_gives input text × (result ≡ specs.decode_vec specs.value_mixed text) }
+{
+    crate::decode_vec_inner(2, input.as_ref())
+}

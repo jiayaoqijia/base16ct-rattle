@@ -1,0 +1,214 @@
+// Copyright 2026 The base16ct-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Base 16 (hexadecimal) text, with the interface of the Rust crate `base16ct`.
+//!
+//! As in the crate, no branch and no table lookup depends on the data, only on its length. That is the crate's aim,
+//! "best effort" constant time, and nothing here proves it: the proofs are about the results only.
+//!
+//! `specs/Lib.antt` says what the text of some bytes is, and what a text decodes to or why it doesn't. The contracts
+//! say that each function here gives exactly that, and `specs/Lemmas.antt` has what follows for callers.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod lower;
+pub mod mixed;
+pub mod upper;
+
+mod nibble;
+
+use std::fmt;
+
+/// Why a text can't be decoded, or a slice can't be filled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A character isn't a digit of the alphabet.
+    InvalidEncoding,
+    /// The text has an odd length, or the slice is too short.
+    InvalidLength,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Error::InvalidEncoding => f.write_str("invalid Base16 encoding"),
+            Error::InvalidLength => f.write_str("invalid Base16 length"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Shows bytes as base 16: `{}` and `{:X}` in upper case, `{:x}` in lower case. It has no contract, and is tested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HexDisplay<'a>(pub &'a [u8]);
+
+impl fmt::Display for HexDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        show(self.0, true, f)
+    }
+}
+
+impl fmt::UpperHex for HexDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        show(self.0, true, f)
+    }
+}
+
+impl fmt::LowerHex for HexDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        show(self.0, false, f)
+    }
+}
+
+/// Writes two digits at a time, as the crate does.
+fn show(bytes: &[u8], is_upper: bool, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let mut hex = [0u8; 2];
+    for &byte in bytes {
+        let one = [byte];
+        match encode_str_inner(is_upper, &one, &mut hex) {
+            Ok(text) => match f.write_str(text) {
+                Ok(()) => {}
+                Err(error) => return Err(error),
+            },
+            Err(_) => return Err(fmt::Error),
+        }
+    }
+    Ok(())
+}
+
+/// How many bytes a text stands for. Its length has to be even.
+#[inline(always)]
+pub fn decoded_len(bytes: &[u8]) -> Result<usize, Error>
+    ensures {
+        cond (eqb (length bytes.now % 2) 0) (result ≡ Ok (length bytes.now / 2)) (result ≡ Err types.InvalidLength)
+    }
+{
+    if bytes.len() & 1 == 0 {
+        Ok(bytes.len() / 2)
+    } else {
+        Err(Error::InvalidLength)
+    }
+}
+
+/// How long the text of the bytes is: two characters for each.
+#[inline(always)]
+pub fn encoded_len(bytes: &[u8]) -> usize
+    ensures { result ≡ 2 * length bytes.now }
+{
+    bytes.len() * 2
+}
+
+/// Writes the text of `src` to the start of `dst`, which has room for it.
+#[inline]
+fn write(is_upper: bool, src: &[u8], dst: &mut [u8])
+    requires { 2 * length src.now ≤ length dst.old }
+    ensures { dst.new ≡ specs.digits is_upper src.now ++ drop (2 * length src.now) dst.old }
+{
+    let mut i = 0;
+    'bytes: while i < src.len() {
+        let byte = src[i];
+        dst[2 * i] = nibble::encode(is_upper, byte >> 4);
+        dst[2 * i + 1] = nibble::encode(is_upper, byte & 0x0f);
+        i += 1;
+    }
+}
+
+/// Writes the text of `src` to the start of `dst`, and gives that part of `dst`. The rest of `dst` stays as it was.
+#[inline]
+pub(crate) fn encode_inner<'a>(is_upper: bool, src: &[u8], dst: &'a mut [u8]) -> Result<&'a [u8], Error>
+    ensures {
+        cond (leb (2 * length src.now) (length dst.old))
+          ((elim result [ Ok text ↦ text.now ≡ specs.digits is_upper src.now | Err _ ↦ ⊥ ])
+            × (dst.new ≡ specs.digits is_upper src.now ++ drop (2 * length src.now) dst.old))
+          ((result ≡ Err types.InvalidLength) × (dst.new ≡ dst.old))
+    }
+{
+    let n = encoded_len(src);
+    if n > dst.len() {
+        return Err(Error::InvalidLength);
+    }
+    write(is_upper, src, dst);
+    let whole: &'a [u8] = dst;
+    Ok(whole.split_at(n).0)
+}
+
+/// The same as a `&str`.
+#[inline]
+pub(crate) fn encode_str_inner<'a>(is_upper: bool, src: &[u8], dst: &'a mut [u8]) -> Result<&'a str, Error>
+    ensures {
+        cond (leb (2 * length src.now) (length dst.old))
+          ((elim result [ Ok text ↦ text.now ≡ specs.digits is_upper src.now | Err _ ↦ ⊥ ])
+            × (dst.new ≡ specs.digits is_upper src.now ++ drop (2 * length src.now) dst.old))
+          ((result ≡ Err types.InvalidLength) × (dst.new ≡ dst.old))
+    }
+{
+    let n = encoded_len(src);
+    if n > dst.len() {
+        return Err(Error::InvalidLength);
+    }
+    write(is_upper, src, dst);
+    let whole: &'a [u8] = dst;
+    Ok(unsafe { core::str::from_utf8_unchecked(whole.split_at(n).0) })
+}
+
+/// The text of the bytes, in a new `String`.
+#[inline]
+pub(crate) fn encode_string_inner(is_upper: bool, input: &[u8]) -> String
+    ensures { result ≡ specs.digits is_upper input.now }
+{
+    let mut dst = vec![0u8; encoded_len(input)];
+    write(is_upper, input, dst.as_mut_slice());
+    unsafe { String::from_utf8_unchecked(dst) }
+}
+
+/// Reads the text `src` into the start of `dst`, and gives that part of `dst`. `case` is 0 for lower case, 1 for upper
+/// case and 2 for either.
+#[inline]
+pub(crate) fn decode_inner<'a>(case: u8, src: &[u8], dst: &'a mut [u8]) -> Result<&'a [u8], Error>
+    requires { case < 3 }
+    ensures {
+        elim (specs.decode (specs.value_of case) (length dst.old) src.now) [
+          | Ok bytes ↦ elim result [ Ok text ↦ text.now ≡ bytes | Err _ ↦ ⊥ ]
+          | Err error ↦ result ≡ Err error
+        ]
+    }
+    ensures written { dst.new ≡ specs.after_decode (specs.value_of case) src.now dst.old }
+{
+    if src.len() & 1 != 0 {
+        return Err(Error::InvalidLength);
+    }
+    let n = src.len() / 2;
+    if n > dst.len() {
+        return Err(Error::InvalidLength);
+    }
+    let mut err: u16 = 0;
+    let mut i = 0;
+    'pairs: while i < n {
+        let byte = (nibble::decode(case, src[2 * i]) << 4) | nibble::decode(case, src[2 * i + 1]);
+        err |= byte >> 8;
+        dst[i] = (byte & 0xff) as u8;
+        i += 1;
+    }
+    let whole: &'a [u8] = dst;
+    let out = whole.split_at(n).0;
+    if err == 0 { Ok(out) } else { Err(Error::InvalidEncoding) }
+}
+
+/// The bytes of the text, in a new vector.
+#[inline]
+pub(crate) fn decode_vec_inner(case: u8, text: &[u8]) -> Result<Vec<u8>, Error>
+    requires { case < 3 }
+    ensures { result ≡ specs.decode_vec (specs.value_of case) text.now }
+{
+    let size = match decoded_len(text) {
+        Ok(size) => size,
+        Err(error) => return Err(error),
+    };
+    let mut output = vec![0u8; size];
+    match decode_inner(case, text, output.as_mut_slice()) {
+        Ok(_) => Ok(output),
+        Err(error) => Err(error),
+    }
+}

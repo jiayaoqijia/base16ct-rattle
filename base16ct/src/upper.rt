@@ -1,0 +1,65 @@
+// Copyright 2026 The base16ct-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Base 16 in upper case: `encode` writes it, and `decode` takes no other.
+
+use crate::Error;
+
+ghost { from native.List use drop };
+
+/// Reads the text into the start of `dst`, and gives that part of `dst`.
+///
+/// The text has to have an even length, and `dst` room for its bytes, or else the error is `InvalidLength` and
+/// `dst` stays as it was. Otherwise the bytes of every pair are written, and if a character isn't a digit of this
+/// case, then the error is `InvalidEncoding`.
+pub fn decode<T: AsRef<[u8]> + Copy>(src: T, dst: &mut [u8]) -> Result<&[u8], Error>
+    ensures {
+        (text : List ℕ) × T-AsSlice.as_ref_gives src text
+        × elim (specs.decode specs.value_upper (length dst.old) text) [
+            | Ok bytes ↦ elim result [ Ok out ↦ out.now ≡ bytes | Err _ ↦ ⊥ ]
+            | Err error ↦ result ≡ Err error
+          ]
+        × (dst.new ≡ specs.after_decode specs.value_upper text dst.old)
+    }
+{
+    crate::decode_inner(1, src.as_ref(), dst)
+}
+
+/// The bytes of the text, in a new vector.
+pub fn decode_vec<T: AsRef<[u8]> + Copy>(input: T) -> Result<Vec<u8>, Error>
+    ensures { (text : List ℕ) × T-AsSlice.as_ref_gives input text × (result ≡ specs.decode_vec specs.value_upper text) }
+{
+    crate::decode_vec_inner(1, input.as_ref())
+}
+
+/// Writes the text of `src` to the start of `dst`, and gives that part. The rest of `dst` stays as it was. If
+/// `dst` is shorter than the text, then the error is `InvalidLength` and nothing is written.
+pub fn encode<'a>(src: &[u8], dst: &'a mut [u8]) -> Result<&'a [u8], Error>
+    ensures {
+        cond (leb (2 * length src.now) (length dst.old))
+          ((elim result [ Ok text ↦ text.now ≡ specs.digits true src.now | Err _ ↦ ⊥ ])
+            × (dst.new ≡ specs.digits true src.now ++ drop (2 * length src.now) dst.old))
+          ((result ≡ Err types.InvalidLength) × (dst.new ≡ dst.old))
+    }
+{
+    crate::encode_inner(true, src, dst)
+}
+
+/// The same as `encode`, as a `&str`.
+pub fn encode_str<'a>(src: &[u8], dst: &'a mut [u8]) -> Result<&'a str, Error>
+    ensures {
+        cond (leb (2 * length src.now) (length dst.old))
+          ((elim result [ Ok text ↦ text.now ≡ specs.digits true src.now | Err _ ↦ ⊥ ])
+            × (dst.new ≡ specs.digits true src.now ++ drop (2 * length src.now) dst.old))
+          ((result ≡ Err types.InvalidLength) × (dst.new ≡ dst.old))
+    }
+{
+    crate::encode_str_inner(true, src, dst)
+}
+
+/// The text of the bytes, in a new `String`.
+pub fn encode_string(input: &[u8]) -> String
+    ensures { result ≡ specs.digits true input.now }
+{
+    crate::encode_string_inner(true, input)
+}

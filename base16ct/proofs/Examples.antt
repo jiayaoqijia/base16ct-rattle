@@ -1,0 +1,49 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known texts, to check the spec itself. The proof checker computes them.
+
+from Rattle.base16ct.specs use decode, digit, digits, fits, pair, value_lower, value_mixed, value_upper
+from Rattle.base16ct.types use InvalidEncoding, InvalidLength
+from RattleGenerated.Prelude use Err, Ok
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- RFC 4648, section 10: BASE16("foobar") = "666F6F626172"
+pub foobar : digits true [ 102, 111, 111, 98, 97, 114 ] ≡ [ 54, 54, 54, 70, 54, 70, 54, 50, 54, 49, 55, 50 ]
+unfolding digit
+foobar = refl
+
+-- The crate's documentation: the bytes ab cd 12 34 are "abcd1234" in lower case
+pub abcd : digits false [ 171, 205, 18, 52 ] ≡ [ 97, 98, 99, 100, 49, 50, 51, 52 ]
+unfolding digit
+abcd = refl
+
+-- "abCD1234" is taken by `mixed` only
+pub mixed_case : decode value_mixed 16 [ 97, 98, 67, 68, 49, 50, 51, 52 ] ≡ Ok [ 171, 205, 18, 52 ]
+unfolding value_mixed pair fits
+mixed_case = refl
+
+pub mixed_case_lower : decode value_lower 16 [ 97, 98, 67, 68, 49, 50, 51, 52 ] ≡ Err InvalidEncoding
+unfolding value_lower pair fits
+mixed_case_lower = refl
+
+pub mixed_case_upper : decode value_upper 16 [ 97, 98, 67, 68, 49, 50, 51, 52 ] ≡ Err InvalidEncoding
+unfolding value_upper pair fits
+mixed_case_upper = refl
+
+-- "123" has an odd length, which is found before a bad character
+pub odd : decode value_lower 16 [ 49, 50, 51 ] ≡ Err InvalidLength
+unfolding value_lower pair fits
+odd = refl
+
+pub odd_first : decode value_lower 16 [ 103, 50, 51 ] ≡ Err InvalidLength
+unfolding value_lower pair fits
+odd_first = refl
+
+-- "abcd" needs two bytes, so one is too few
+pub too_small : decode value_lower 1 [ 97, 98, 99, 100 ] ≡ Err InvalidLength
+unfolding value_lower pair fits
+too_small = refl
+

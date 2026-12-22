@@ -1,0 +1,320 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Nibbles
+pub mod Reading
+pub mod Results
+pub mod Slices
+
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.base16ct.crate.needs as needs
+from Rattle.base16ct.crate.proofs.Nibbles use between-is, encode-steps, lower-steps, mixed-steps, upper-steps
+from Rattle.base16ct.crate.proofs.Reading use
+    all-read, bad-is, even, fit, odd, front-bytes, good-is, long-misfits, odd-misfits, pair-read
+from Rattle.base16ct.crate.proofs.Slices use all-written, byte-step, digits-utf8, each_byte, front-text, whole-text
+from Rattle.base16ct.crate.proofs.Results use decode-ok, err-case, ok-case, refused-at, taken-at
+from Rattle.base16ct.specs use all_digits, bytes, decode, decode_vec, digit, digits, fits, value_lower, value_upper, value_mixed, value_of, wide
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, leb
+from native.List use drop, drop_of_length-le, length, take
+from std.Bool use cond, false, true
+from RattleGenerated.Prelude use Err, Ok
+from std.Logic use inl, inr
+from std.List use List, append-nil, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- One digit
+
+pub nibble-between-returns {𝓁} : needs.nibble-between-returns-goal {𝓁}
+nibble-between-returns known =
+    between-is known.args.byte known.args.below known.args.above known.args.offset _ _ _
+      known.wrapping_sub.ensures.value known.wrapping_sub-2.ensures.value known.wrapping_sub-3.ensures.value
+
+pub nibble-lower-returns {𝓁} : needs.nibble-lower-returns-goal {𝓁}
+nibble-lower-returns known =
+    lower-steps known.args.src _ _ _ _ _ known.ranges.src known.byte.is known.between.ensures.value
+      known.wrapping_add-ret.ensures.value known.between-2.ensures.value known.wrapping_add-ret-2.ensures.value
+
+pub nibble-upper-returns {𝓁} : needs.nibble-upper-returns-goal {𝓁}
+nibble-upper-returns known =
+    upper-steps known.args.src _ _ _ _ _ known.ranges.src known.byte.is known.between.ensures.value
+      known.wrapping_add-ret.ensures.value known.between-2.ensures.value known.wrapping_add-ret-2.ensures.value
+
+pub nibble-mixed-returns {𝓁} : needs.nibble-mixed-returns-goal {𝓁}
+nibble-mixed-returns known =
+    mixed-steps known.args.src _ _ _ _ _ _ _ known.ranges.src known.byte.is known.between.ensures.value
+      known.wrapping_add-ret.ensures.value known.between-2.ensures.value known.wrapping_add-ret-2.ensures.value
+      known.between-3.ensures.value known.wrapping_add-ret-3.ensures.value
+
+pub nibble-encode-returns {𝓁} : needs.nibble-encode-returns-goal {𝓁}
+nibble-encode-returns known =
+    let gap : known.if-is_upper.gap ≡ cond known.args.is_upper 7 39 =
+      elim known.if-is_upper.branch [
+        | inl way ↦ way.gap-is ∙ way.gap.is ∙ ap (λ b. cond b 7 39) (sym way.if-is_upper.is)
+        | inr way ↦ way.gap-is ∙ way.gap.is ∙ ap (λ b. cond b 7 39) (sym way.if-is_upper.is)
+      ] in
+    encode-steps known.args.is_upper known.args.src _ _ _ _ known.requires gap known.ret.is
+      known.wrapping_sub.ensures.value known.ret-2.is
+
+other : (k c : ℕ) → ¬ (k ≡ 0) → ¬ (k ≡ 1) → value_of k c ≡ value_mixed c
+unfolding value_of
+other k c n0 n1 = grind
+
+pub nibble-decode-returns {𝓁} : needs.nibble-decode-returns-goal {𝓁}
+unfolding value_of
+nibble-decode-returns known =
+    elim known.if-case-eq0.branch [
+      | inl way ↦
+          way.value-is ∙ way.lower.ensures.value ∙ ap (λ k. wide (value_of k known.args.src)) (sym way.if-case-eq0.is)
+      | inr way ↦
+          way.value-is
+          ∙ elim way.if-case-eq1.branch [
+              | inl one ↦
+                  one.value-is ∙ one.upper.ensures.value
+                  ∙ ap (λ k. wide (value_of k known.args.src)) (sym one.if-case-eq1.is)
+              | inr two ↦
+                  two.value-is ∙ two.mixed.ensures.value
+                  ∙ ap wide (sym (other known.args.case known.args.src way.if-case-eq0.is two.if-case-eq1.is))
+            ]
+    ]
+
+-- ---- Lengths
+
+pub decoded_len-returns {𝓁} : needs.decoded_len-returns-goal {𝓁}
+decoded_len-returns known =
+    let n = length known.args.bytes.now in
+    elim known.if-len-eq0.branch [
+      | inl way ↦
+          let test : eqb (n % 2) 0 ≡ true =
+            grind (even known.len.result (way.if-len-eq0.is), known.len.ensures.value) in
+          rw test (way.value-is ∙ ap (λ m. Ok (m / 2)) way.len-then-len-eq0.ensures.value)
+      | inr way ↦
+          let test : eqb (n % 2) 0 ≡ false =
+            grind (odd known.len.result way.if-len-eq0.is, known.len.ensures.value) in
+          rw test way.value-is
+    ]
+
+-- ---- Writing
+
+pub write-bytes-preserved {𝓁} : needs.write-bytes-preserved-goal {𝓁}
+write-bytes-preserved known =
+    let u = known.args.is_upper in
+    let byte = known.element-src.value in
+    byte-step u known.args.src.now known.bytes.dst known.args.dst.old known.bytes.i known.i.result byte
+      known.encode-dst.result known.encode-dst-2.result known.i.is known.requires known.element-src.is
+      known.bytes.invariant.1 known.encode-dst.ensures.value
+      (known.encode-dst-2.ensures.value ∙ ap (digit u) (bit_and-two-pow-sub-one 4 byte))
+
+pub write-returns {𝓁} : needs.write-returns-goal {𝓁}
+write-returns known =
+    known.end-dst
+    ∙ all-written known.args.is_upper known.args.src.now known.bytes.dst known.args.dst.old known.bytes.i
+        (omega (known.bytes-test.is, known.len.ensures.value)) known.bytes.invariant.0 known.bytes.invariant.1
+
+pub encode_inner-returns {𝓁} : needs.encode_inner-returns-goal {𝓁}
+encode_inner-returns known =
+    let fit : leb (2 * length known.args.src.now) (length known.args.dst.old) ≡ true =
+      grind (known.if-n-len.is, known.encoded_len-n.ensures.value, known.len.ensures.value) in
+    rw fit
+      (front-text known.args.is_upper known.args.src.now known.borrow-write.new known.args.dst.old
+         known.split_at.result.0.now known.encoded_len-n.result known.encoded_len-n.ensures.value
+         known.write.ensures.value known.split_at.ensures.front,
+       known.end-dst ∙ known.write.ensures.value)
+
+encode_str_text {𝓁} : (known : needs.encode_str_inner-at-from_utf8_unchecked-requires {𝓁})
+    → known.split_at.result.0.now ≡ digits known.args.is_upper known.args.src.now
+encode_str_text known =
+    front-text known.args.is_upper known.args.src.now known.borrow-write.new known.args.dst.old
+      known.split_at.result.0.now known.encoded_len-n.result known.encoded_len-n.ensures.value
+      known.write.ensures.value known.split_at.ensures.front
+
+pub encode_str_inner-from_utf8_unchecked-requires {𝓁} : needs.encode_str_inner-from_utf8_unchecked-requires-goal {𝓁}
+encode_str_inner-from_utf8_unchecked-requires known =
+    digits-utf8 known.args.is_upper known.args.src.now known.split_at.result.0.now
+      (each_byte known.args.src.now known.ranges.src-items) (encode_str_text known)
+
+pub encode_str_inner-returns {𝓁} : needs.encode_str_inner-returns-goal {𝓁}
+encode_str_inner-returns known =
+    let fit : leb (2 * length known.args.src.now) (length known.args.dst.old) ≡ true =
+      grind (known.if-n-len.is, known.encoded_len-n.ensures.value, known.len.ensures.value) in
+    rw fit
+      (known.from_utf8_unchecked.ensures.value
+         ∙ front-text known.args.is_upper known.args.src.now known.borrow-write.new known.args.dst.old
+             known.split_at.result.0.now known.encoded_len-n.result known.encoded_len-n.ensures.value
+             known.write.ensures.value known.split_at.ensures.front,
+       known.end-dst ∙ known.write.ensures.value)
+
+encode_string_text {𝓁} : (known : needs.encode_string_inner-at-from_utf8_unchecked-requires {𝓁})
+    → known.borrow-as_mut_slice.new ≡ digits known.args.is_upper known.args.input.now
+encode_string_text known =
+    known.as_mut_slice.ensures.after ∙ known.end-value
+    ∙ whole-text known.args.is_upper known.args.input.now known.borrow.new known.as_mut_slice.result.old
+        (ap length known.as_mut_slice.ensures.before ∙ known.vec!from_zero-dst.ensures.len
+          ∙ known.vec!encoded_len.ensures.value)
+        known.write.ensures.value
+
+pub encode_string_inner-from_utf8_unchecked-requires {𝓁}
+    : needs.encode_string_inner-from_utf8_unchecked-requires-goal {𝓁}
+encode_string_inner-from_utf8_unchecked-requires known =
+    digits-utf8 known.args.is_upper known.args.input.now known.borrow-as_mut_slice.new
+      (each_byte known.args.input.now known.ranges.input-items) (encode_string_text known)
+
+pub encode_string_inner-returns {𝓁} : needs.encode_string_inner-returns-goal {𝓁}
+encode_string_inner-returns known =
+    known.from_utf8_unchecked.ensures.value
+    ∙ known.as_mut_slice.ensures.after ∙ known.end-value
+    ∙ whole-text known.args.is_upper known.args.input.now known.borrow.new known.as_mut_slice.result.old
+        (ap length known.as_mut_slice.ensures.before ∙ known.vec!from_zero-dst.ensures.len
+          ∙ known.vec!encoded_len.ensures.value)
+        known.write.ensures.value
+
+-- ---- Reading
+
+pub decode_inner-returns-then-len-ne0 {𝓁} : needs.decode_inner-returns-then-len-ne0-goal {𝓁}
+decode_inner-returns-then-len-ne0 known =
+    rw (odd-misfits (length known.args.dst.old) known.args.src.now known.len.result known.len.ensures.value
+      known.if-len-ne0.is) refl
+
+pub decode_inner-returns-then-len-ne0-clause-written {𝓁} : needs.decode_inner-returns-then-len-ne0-clause-written-goal {𝓁}
+decode_inner-returns-then-len-ne0-clause-written known =
+    rw (odd-misfits (length known.args.dst.old) known.args.src.now known.len.result known.len.ensures.value
+      known.if-len-ne0.is) known.end-dst
+
+pub decode_inner-returns-then-n-len {𝓁} : needs.decode_inner-returns-then-n-len-goal {𝓁}
+decode_inner-returns-then-n-len known =
+    rw (long-misfits (length known.args.dst.old) known.args.src.now
+      (omega (known.if-n-len.is, known.n.is, known.len-2.ensures.value, known.len-3.ensures.value))) refl
+
+pub decode_inner-returns-then-n-len-clause-written {𝓁} : needs.decode_inner-returns-then-n-len-clause-written-goal {𝓁}
+decode_inner-returns-then-n-len-clause-written known =
+    rw (long-misfits (length known.args.dst.old) known.args.src.now
+      (omega (known.if-n-len.is, known.n.is, known.len-2.ensures.value, known.len-3.ensures.value))) known.end-dst
+
+pub decode_inner-pairs-preserved {𝓁} : needs.decode_inner-pairs-preserved-goal {𝓁}
+decode_inner-pairs-preserved known =
+    let ev : known.len.result % 2 ≡ 0 = even known.len.result known.if-len-ne0.is in
+    pair-read known.args.case known.args.src.now known.pairs.dst known.args.dst.old known.pairs.i known.i.result
+      known.n.result known.element-src.value known.element-src-2.value known.decode.result known.decode-2.result
+      known.byte.result known.pairs.err known.err.result known.i.is
+      (omega (ev, known.n.is, known.len.ensures.value, known.len-2.ensures.value))
+      (omega (known.if-n-len.is, known.len-3.ensures.value))
+      known.pairs-test.is known.pairs.invariant known.element-src.is known.element-src-2.is
+      known.decode.ensures.value known.decode-2.ensures.value known.byte.is known.err.is
+
+ends {𝓁} : (known : needs.decode_inner-at-returns {𝓁})
+    → (fits (length known.args.dst.old) known.args.src.now ≡ true)
+      × (known.pairs.err ≡ cond (all_digits (value_of known.args.case) known.args.src.now) 0 255)
+      × (known.pairs.dst ≡ bytes (value_of known.args.case) known.args.src.now ++ drop known.n.result known.args.dst.old)
+      × (length known.args.src.now ≡ 2 * known.n.result)
+ends known =
+    let ev : known.len.result % 2 ≡ 0 = even known.len.result known.if-len-ne0.is in
+    let size : length known.args.src.now ≡ 2 * known.n.result =
+      omega (ev, known.n.is, known.len.ensures.value, known.len-2.ensures.value) in
+    let read = all-read (value_of known.args.case) known.args.src.now known.pairs.dst known.args.dst.old known.pairs.err
+      known.pairs.i known.n.result size known.pairs-test.is known.pairs.invariant in
+      (fit (length known.args.dst.old) known.args.src.now (omega size)
+        (omega (size, known.if-n-len.is, known.len-3.ensures.value)),
+      read.0, read.1, size)
+
+pub decode_inner-returns {𝓁} : needs.decode_inner-returns-goal {𝓁}
+decode_inner-returns known =
+    let end = ends known in
+    let value = value_of known.args.case in
+    let size : length known.args.src.now ≡ 2 * known.n.result = end.3 in
+    let front : known.split_at-out.result.0.now ≡ bytes value known.args.src.now =
+      front-bytes value known.args.src.now known.pairs.dst known.args.dst.old known.split_at-out.result.0.now
+        known.n.result size end.2 known.split_at-out.ensures.front in
+    elim known.if-err-eq0.branch [
+      | inl way ↦
+          let good : all_digits value known.args.src.now ≡ true = good-is _ (sym end.1 ∙ way.if-err-eq0.is) in
+          rw (end.0, good, way.value-is) front
+      | inr way ↦
+          let bad : all_digits value known.args.src.now ≡ false = bad-is _ known.pairs.err end.1 way.if-err-eq0.is in
+          rw (end.0, bad, way.value-is) refl
+    ]
+
+pub decode_inner-returns-clause-written {𝓁} : needs.decode_inner-returns-clause-written-goal {𝓁}
+decode_inner-returns-clause-written known =
+    let end = ends known in
+    rw end.0
+      (known.end-dst ∙ end.2
+        ∙ ap (λ k. bytes (value_of known.args.case) known.args.src.now ++ drop k known.args.dst.old) (omega (end.3)))
+
+pub decode_vec_inner-returns-in-Err {𝓁} : needs.decode_vec_inner-returns-in-Err-goal {𝓁}
+decode_vec_inner-returns-in-Err known =
+    refused-at (value_of known.args.case) known.args.text.now known.decoded_len.result known.in-Err.field-0
+      (eqb (length known.args.text.now % 2) 0) refl known.decoded_len.ensures.value known.in-Err.is
+
+pub decode_vec_inner-returns {𝓁} : needs.decode_vec_inner-returns-goal {𝓁}
+decode_vec_inner-returns known =
+    let value = value_of known.args.case in
+    let text = known.args.text.now in
+    let taken = taken-at text known.decoded_len.result known.in-Ok.field-0 (eqb (length text % 2) 0) refl
+      known.decoded_len.ensures.value known.in-Ok.is in
+    let room : length known.as_mut_slice.result.old ≡ length text / 2 =
+      ap length known.as_mut_slice.ensures.before ∙ known.vec!from_zero-output.ensures.len ∙ taken.1 in
+    let same : decode value (length known.as_mut_slice.result.old) text ≡ decode_vec value text =
+      ap (λ k. decode value k text) room in
+    elim known.match-decode_inner.branch [
+      | inl way ↦
+          let found = ok-case (decode value (length known.as_mut_slice.result.old) text) known.decode_inner.result
+            way.in-Ok-decode_inner.field-0 (λ t b. t.now ≡ b) known.decode_inner.ensures.value
+            way.in-Ok-decode_inner.is in
+          let parts = decode-ok value (length known.as_mut_slice.result.old) text found.0 found.1 in
+          let out : known.borrow-as_mut_slice.new ≡ found.0 =
+            known.as_mut_slice.ensures.after ∙ way.end-value ∙ known.decode_inner.ensures.written
+            ∙ rw parts.0 (ap (λ it. bytes value text ++ it)
+                (drop_of_length-le known.as_mut_slice.result.old (omega room)) ∙ append-nil (bytes value text))
+            ∙ sym parts.1 in
+          way.value-is ∙ ap Ok out ∙ sym found.1 ∙ same
+      | inr way ↦
+          way.value-is
+          ∙ sym (err-case (decode value (length known.as_mut_slice.result.old) text) known.decode_inner.result
+              way.in-Err-decode_inner.field-0 (λ t b. t.now ≡ b) known.decode_inner.ensures.value
+              way.in-Err-decode_inner.is)
+          ∙ same
+    ]
+
+-- ---- The three alphabets
+
+pub lower-decode-returns {𝓁} : needs.lower-decode-returns-goal {𝓁}
+unfolding value_of
+lower-decode-returns generics known =
+    (known.as_ref.result.now, known.as_ref.ensures.value, known.decode_inner.ensures.value,
+      known.end-dst ∙ known.decode_inner.ensures.written)
+
+pub lower-decode_vec-returns {𝓁} : needs.lower-decode_vec-returns-goal {𝓁}
+unfolding value_of
+lower-decode_vec-returns generics known =
+    (known.as_ref.result.now, known.as_ref.ensures.value, known.decode_vec_inner.ensures.value)
+
+pub upper-decode-returns {𝓁} : needs.upper-decode-returns-goal {𝓁}
+unfolding value_of
+upper-decode-returns generics known =
+    (known.as_ref.result.now, known.as_ref.ensures.value, known.decode_inner.ensures.value,
+      known.end-dst ∙ known.decode_inner.ensures.written)
+
+pub upper-decode_vec-returns {𝓁} : needs.upper-decode_vec-returns-goal {𝓁}
+unfolding value_of
+upper-decode_vec-returns generics known =
+    (known.as_ref.result.now, known.as_ref.ensures.value, known.decode_vec_inner.ensures.value)
+
+pub mixed-decode-returns {𝓁} : needs.mixed-decode-returns-goal {𝓁}
+unfolding value_of
+mixed-decode-returns generics known =
+    (known.as_ref.result.now, known.as_ref.ensures.value, known.decode_inner.ensures.value,
+      known.end-dst ∙ known.decode_inner.ensures.written)
+
+pub mixed-decode_vec-returns {𝓁} : needs.mixed-decode_vec-returns-goal {𝓁}
+unfolding value_of
+mixed-decode_vec-returns generics known =
+    (known.as_ref.result.now, known.as_ref.ensures.value, known.decode_vec_inner.ensures.value)
+

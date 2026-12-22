@@ -1,0 +1,194 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- A text that is read from its start, a pair at a time.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.base16ct.crate.proofs.Slices use put-one
+from Rattle.base16ct.crate.proofs.Nibbles use errors, high-byte, low-byte
+from Rattle.base16ct.specs use all_digits, bytes, fits, pair, value_lower, value_mixed, value_of, value_upper, wide
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, leb, ltb
+from native.List use
+    drop, drop-drop, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, set, take, take-add,
+    take-append-drop, take_left, take_of_length-le
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Each alphabet gives a value of at most 16
+
+pub value_of-small : (case c : ℕ) → value_of case c ≤ 16
+unfolding value_of value_lower value_upper value_mixed
+value_of-small case c = grind
+
+-- ---- Lengths
+
+pub odd-misfits : (room : ℕ) (text : List ℕ) (n : ℕ) → n ≡ length text → ¬ (bit_and n 1 ≡ 0) → fits room text ≡ false
+unfolding fits
+odd-misfits room text n is odd =
+    let m : bit_and n (2 ^ 1 - 1) ≡ n % 2 ^ 1 = bit_and-two-pow-sub-one 1 n in
+    grind (m)
+
+pub even : (n : ℕ) → bit_and n 1 ≡ 0 → n % 2 ≡ 0
+even n e = let m : bit_and n (2 ^ 1 - 1) ≡ n % 2 ^ 1 = bit_and-two-pow-sub-one 1 n in omega (m, e)
+
+pub odd : (n : ℕ) → ¬ (bit_and n 1 ≡ 0) → ¬ (n % 2 ≡ 0)
+odd n e = let m : bit_and n (2 ^ 1 - 1) ≡ n % 2 ^ 1 = bit_and-two-pow-sub-one 1 n in λ z. e (omega (m, z))
+
+pub long-misfits : (room : ℕ) (text : List ℕ) → room < length text / 2 → fits room text ≡ false
+unfolding fits
+long-misfits room text long = grind
+
+pub fit : (room : ℕ) (text : List ℕ) → length text % 2 ≡ 0 → length text / 2 ≤ room → fits room text ≡ true
+unfolding fits
+fit room text e small = grind
+
+-- ---- Pairs
+
+-- A byte is made of two characters.
+pub bytes-drop : (value : ℕ → ℕ) (n m : ℕ) (text : List ℕ) → m ≡ 2 * n
+    → drop n (bytes value text) ≡ bytes value (drop m text)
+bytes-drop value zero zero text _ = refl
+bytes-drop value zero (suc m) text twice = absurd omega
+bytes-drop value (suc n) zero text twice = absurd omega
+bytes-drop value (suc n) (suc zero) text twice = absurd omega
+bytes-drop value (suc n) (suc (suc m)) [] twice = refl
+bytes-drop value (suc n) (suc (suc m)) (_ ∷ []) twice = refl
+bytes-drop value (suc n) (suc (suc m)) (_ ∷ _ ∷ text) twice = bytes-drop value n m text omega
+
+pub bytes-take : (value : ℕ → ℕ) (n m : ℕ) (text : List ℕ) → m ≡ 2 * n
+    → take n (bytes value text) ≡ bytes value (take m text)
+bytes-take value zero zero text _ = refl
+bytes-take value zero (suc m) text twice = absurd omega
+bytes-take value (suc n) zero text twice = absurd omega
+bytes-take value (suc n) (suc zero) text twice = absurd omega
+bytes-take value (suc n) (suc (suc m)) [] twice = refl
+bytes-take value (suc n) (suc (suc m)) (_ ∷ []) twice = refl
+bytes-take value (suc n) (suc (suc m)) (high ∷ low ∷ text) twice =
+    ap (λ rest. pair (value high) (value low) ∷ rest) (bytes-take value n m text omega)
+
+pub length-bytes : (value : ℕ → ℕ) (n : ℕ) (text : List ℕ) → length text ≡ 2 * n → length (bytes value text) ≡ n
+length-bytes value zero [] _ = refl
+length-bytes value (suc n) [] size = absurd omega
+length-bytes value n (_ ∷ []) size = absurd omega
+length-bytes value zero (_ ∷ _ ∷ text) size = absurd omega
+length-bytes value (suc n) (_ ∷ _ ∷ text) size = ap suc (length-bytes value n text omega)
+
+pub all_digits-append : (value : ℕ → ℕ) (front back : List ℕ)
+    → all_digits value (front ++ back) ≡ (all_digits value front && all_digits value back)
+all_digits-append value [] back = refl
+all_digits-append value (c ∷ front) back =
+    rw (all_digits-append value front back) (and-assoc (ltb (value c) 16) (all_digits value front) _)
+  where
+    and-assoc : (a b c : Bool) → (a && (b && c)) ≡ ((a && b) && c)
+    and-assoc true b c = refl
+    and-assoc false b c = refl
+
+-- The next two characters.
+next_two : (text : List ℕ) (i c d : ℕ) → get_elem? text i ≡ some c → get_elem? text (i + 1) ≡ some d
+    → drop i text ≡ c ∷ d ∷ drop (suc (suc i)) text
+next_two text i c d at at' =
+    let place : i + 1 ≡ suc i = omega in
+    let at'' : get_elem? text (suc i) ≡ some d = ap (get_elem? text) (sym place) ∙ at' in
+    drop_at text i at ∙ ap (λ it. c ∷ it) (drop_at text (suc i) at'')
+
+two_more : (text : List ℕ) (i c d : ℕ) → get_elem? text (2 * i) ≡ some c → get_elem? text (2 * i + 1) ≡ some d
+    → take (2 * (i + 1)) text ≡ take (2 * i) text ++ (c ∷ d ∷ [])
+two_more text i c d at at' =
+    let next : 2 * (i + 1) ≡ 2 * i + 2 = omega in
+    ap (λ n. take n text) next
+    ∙ take-add (2 * i) 2 text
+    ∙ ap (λ it. take (2 * i) text ++ take 2 it) (next_two text (2 * i) c d at at')
+
+-- What the loop keeps: whether the digits so far are good, and the bytes so far.
+abbrev pub IsRead : (value : ℕ → ℕ) (text now old : List ℕ) (err i n : ℕ) → Type 0
+IsRead value text now old err i n =
+    (i ≤ n)
+    × (err ≡ cond (all_digits value (take (2 * i) text)) 0 255)
+    × (now ≡ take i (bytes value text) ++ drop i old)
+
+pub pair-read : (case : ℕ) (text now old : List ℕ) (i next n c d h l byte err err' : ℕ)
+    → next ≡ i + 1
+    → length text ≡ 2 * n
+    → n ≤ length old
+    → i < n
+    → IsRead (value_of case) text now old err i n
+    → get_elem? text (2 * i) ≡ some c
+    → get_elem? text (2 * i + 1) ≡ some d
+    → h ≡ wide (value_of case c)
+    → l ≡ wide (value_of case d)
+    → byte ≡ bit_or (h * 2 ^ 4 % 2 ^ 16) l
+    → err' ≡ bit_or err (byte / 2 ^ 8)
+    → IsRead (value_of case) text (set now i (bit_and byte 255)) old err' next n
+pair-read case text now old i next n c d h l byte err err' is_next size room inside before at at' is_h is_l is_byte
+  is_err =
+    let value = value_of case in
+    let joined : byte ≡ bit_or (wide (value c) * 2 ^ 4 % 2 ^ 16) (wide (value d)) =
+      is_byte ∙ (λ j. bit_or (is_h j * 2 ^ 4 % 2 ^ 16) (is_l j)) in
+    let small_c : value c ≤ 16 = value_of-small case c in
+    let small_d : value d ≤ 16 = value_of-small case d in
+    let high : byte / 2 ^ 8 ≡ cond (ltb (value c) 16 && ltb (value d) 16) 0 255 =
+      ap (λ b. b / 2 ^ 8) joined ∙ high-byte (value c) (value d) small_c small_d in
+    let low : bit_and byte 255 ≡ pair (value c) (value d) =
+      bit_and-two-pow-sub-one 8 byte ∙ ap (λ b. b % 2 ^ 8) joined ∙ low-byte (value c) (value d) small_c small_d in
+    let two : take (2 * next) text ≡ take (2 * i) text ++ (c ∷ d ∷ []) =
+      ap (λ k. take (2 * k) text) is_next ∙ two_more text i c d at at' in
+    let good : all_digits value (take (2 * next) text)
+        ≡ (all_digits value (take (2 * i) text) && (ltb (value c) 16 && ltb (value d) 16)) =
+      ap (all_digits value) two
+      ∙ all_digits-append value (take (2 * i) text) (c ∷ d ∷ [])
+      ∙ ap (λ b. all_digits value (take (2 * i) text) && (ltb (value c) 16 && b)) (and-true (ltb (value d) 16)) in
+    let done : length (take i (bytes value text)) ≡ i =
+      length-take_of_le i (bytes value text) (omega (length-bytes value n text size)) in
+    let more : take next (bytes value text) ≡ take i (bytes value text) ++ (pair (value c) (value d) ∷ []) =
+      ap (λ k. take k (bytes value text)) is_next
+      ∙ take-add i 1 (bytes value text)
+      ∙ ap (λ it. take i (bytes value text) ++ take 1 it)
+          (bytes-drop value i (2 * i) text refl ∙ ap (bytes value) (next_two text (2 * i) c d at at')) in
+      (omega,
+      is_err ∙ (λ j. bit_or (before.1 j) (high j)) ∙ errors _ _ ∙ ap (λ b. cond b 0 255) (sym good),
+      put-one (take i (bytes value text)) old now (bit_and byte 255) i done (omega (size, room)) before.2
+        ∙ ap (λ x. (take i (bytes value text) ++ (x ∷ [])) ++ drop (i + 1) old) low
+        ∙ ap (λ it. it ++ drop (i + 1) old) (sym more)
+        ∙ ap (λ k. take next (bytes value text) ++ drop k old) (sym is_next))
+  where
+    and-true : (a : Bool) → (a && true) ≡ a
+    and-true true = refl
+    and-true false = refl
+
+-- ---- How it ends
+
+pub all-read : (value : ℕ → ℕ) (text now old : List ℕ) (err i n : ℕ)
+    → length text ≡ 2 * n
+    → n ≤ i
+    → IsRead value text now old err i n
+    → (err ≡ cond (all_digits value text) 0 255) × (now ≡ bytes value text ++ drop n old)
+all-read value text now old err i n size all is =
+    let same : i ≡ n = omega (is.0) in
+    let whole : take (2 * i) text ≡ text = take_of_length-le text (omega (size, same)) in
+    let every : take i (bytes value text) ≡ bytes value text =
+      take_of_length-le (bytes value text) (omega (length-bytes value n text size, same)) in
+    (is.1 ∙ ap (λ t. cond (all_digits value t) 0 255) whole,
+     is.2 ∙ (λ j. every j ++ drop (same j) old))
+
+pub front-bytes : (value : ℕ → ℕ) (text now old front : List ℕ) (n : ℕ)
+    → length text ≡ 2 * n
+    → now ≡ bytes value text ++ drop n old
+    → front ≡ take n now
+    → front ≡ bytes value text
+front-bytes value text now old front n size is is_front =
+    is_front
+    ∙ ap (take n) is
+    ∙ ap (λ m. take m (bytes value text ++ drop n old)) (sym (length-bytes value n text size))
+    ∙ take_left (bytes value text) (drop n old)
+
+pub good-is : (a : Bool) → ◌≡◌ {A = ℕ} (cond a 0 255) 0 → a ≡ true
+good-is true _ = refl
+good-is false e = absurd omega
+
+pub bad-is : (a : Bool) (e : ℕ) → e ≡ cond a 0 255 → ¬ (e ≡ 0) → a ≡ false
+bad-is true e is ne = absurd (ne is)
+bad-is false e is ne = refl

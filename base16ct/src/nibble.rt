@@ -1,0 +1,84 @@
+// Copyright 2026 The base16ct-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! One digit at a time, with the crate's arithmetic: no branch and no table depends on the character.
+//!
+//! The crate computes in `i16`, and here the same bits are computed in `u16` with wrapping arithmetic. A shift right
+//! by 8 differs, since it is arithmetic in `i16`: it gives 0xFFFF where this gives 0x00FF. Both are then masked with a
+//! number below 256, so the results are the same.
+
+/// The digit of `src`, which is below 16. `0` to `9` stay, and the rest moves on to `a` or `A`.
+#[inline(always)]
+pub(crate) fn encode(is_upper: bool, src: u8) -> u8
+    requires { src < 16 }
+    ensures { result ≡ specs.digit is_upper src }
+{
+    let gap: u16 = if is_upper { 0x41 - 0x3a } else { 0x61 - 0x3a };
+    let mut ret = src as u16 + 0x30;
+    ret += ((0x39u16).wrapping_sub(ret) >> 8) & gap;
+    ret as u8
+}
+
+/// The value of a digit in `case`, or 0xFFFF.
+#[inline(always)]
+pub(crate) fn decode(case: u8, src: u8) -> u16
+    requires { case < 3 }
+    ensures { result ≡ specs.wide (specs.value_of case src) }
+{
+    if case == 0 {
+        lower(src)
+    } else if case == 1 {
+        upper(src)
+    } else {
+        mixed(src)
+    }
+}
+
+/// `src - offset` if `src` lies strictly between `below` and `above`, and 0 otherwise.
+#[inline(always)]
+fn between(byte: u16, below: u16, above: u16, offset: u16) -> u16
+    ensures { result ≡ specs.between byte below above offset }
+{
+    ((below.wrapping_sub(byte) & byte.wrapping_sub(above)) >> 8) & byte.wrapping_sub(offset)
+}
+
+#[inline(always)]
+fn lower(src: u8) -> u16
+    ensures { result ≡ specs.wide (specs.value_lower src) }
+{
+    let byte = src as u16;
+    let mut ret: u16 = 0xffff;
+    // 0-9  0x30-0x39
+    ret = ret.wrapping_add(between(byte, 0x2f, 0x3a, 47));
+    // a-f  0x61-0x66
+    ret = ret.wrapping_add(between(byte, 0x60, 0x67, 86));
+    ret
+}
+
+#[inline(always)]
+fn upper(src: u8) -> u16
+    ensures { result ≡ specs.wide (specs.value_upper src) }
+{
+    let byte = src as u16;
+    let mut ret: u16 = 0xffff;
+    // 0-9  0x30-0x39
+    ret = ret.wrapping_add(between(byte, 0x2f, 0x3a, 47));
+    // A-F  0x41-0x46
+    ret = ret.wrapping_add(between(byte, 0x40, 0x47, 54));
+    ret
+}
+
+#[inline(always)]
+fn mixed(src: u8) -> u16
+    ensures { result ≡ specs.wide (specs.value_mixed src) }
+{
+    let byte = src as u16;
+    let mut ret: u16 = 0xffff;
+    // 0-9  0x30-0x39
+    ret = ret.wrapping_add(between(byte, 0x2f, 0x3a, 47));
+    // A-F  0x41-0x46
+    ret = ret.wrapping_add(between(byte, 0x40, 0x47, 54));
+    // a-f  0x61-0x66
+    ret = ret.wrapping_add(between(byte, 0x60, 0x67, 86));
+    ret
+}

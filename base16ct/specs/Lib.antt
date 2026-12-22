@@ -1,0 +1,98 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Base 16 of RFC 4648, section 8, as the Rust crate `base16ct` writes and reads it.
+--
+-- A byte is a number below 256, and a text is the list of its bytes. This file is all that a reader has to compare
+-- with the documentation of the crate.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use bit_and, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.base16ct.types use Error, InvalidEncoding, InvalidLength
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, leb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- Encoding
+
+-- 0 to 9 are `0` to `9`, and 10 to 15 are `a` to `f`, or `A` to `F` in upper case.
+unfoldable pub digit : (is_upper : Bool) → ℕ → ℕ
+digit is_upper v = cond (ltb v 10) (48 + v) (cond is_upper 65 97 + (v - 10))
+
+-- Each byte becomes two digits, and the one for its high half comes first.
+abbrev pub digits : (is_upper : Bool) → List ℕ → List ℕ
+digits u [] = []
+digits u (byte ∷ rest) = digit u (byte / 16) ∷ digit u (byte % 16) ∷ digits u rest
+
+-- ---- Decoding
+
+-- What a digit of `lower` stands for: `0` to `9` and `a` to `f`. It is 16 for every other character.
+unfoldable pub value_lower : ℕ → ℕ
+value_lower c = cond (leb 48 c && leb c 57) (c - 48) (cond (leb 97 c && leb c 102) (c - 87) 16)
+
+-- The same for `upper`: `0` to `9` and `A` to `F`.
+unfoldable pub value_upper : ℕ → ℕ
+value_upper c = cond (leb 48 c && leb c 57) (c - 48) (cond (leb 65 c && leb c 70) (c - 55) 16)
+
+-- The same for `mixed`, which takes either case.
+unfoldable pub value_mixed : ℕ → ℕ
+value_mixed c =
+    cond (leb 48 c && leb c 57) (c - 48)
+      (cond (leb 65 c && leb c 70) (c - 55) (cond (leb 97 c && leb c 102) (c - 87) 16))
+
+-- The byte that two characters give. If one of them isn't a digit, then the crate still writes a byte: 240 and the
+-- low digit if only the high one is bad, and 255 if the low one is.
+unfoldable pub pair : (high low : ℕ) → ℕ
+pair high low = cond (ltb low 16) (cond (ltb high 16) (high * 16 + low) (240 + low)) 255
+
+-- The bytes of each pair of characters, as `value` reads them.
+abbrev pub bytes : (value : ℕ → ℕ) → List ℕ → List ℕ
+bytes value (high ∷ low ∷ rest) = pair (value high) (value low) ∷ bytes value rest
+bytes _ _ = []
+
+-- Every character is a digit.
+abbrev pub all_digits : (value : ℕ → ℕ) → List ℕ → Bool
+all_digits value [] = true
+all_digits value (c ∷ rest) = ltb (value c) 16 && all_digits value rest
+
+-- A text fits a slice of `room` bytes if it has an even length, and its bytes are no more than `room`.
+unfoldable pub fits : (room : ℕ) → List ℕ → Bool
+fits room text = eqb (length text % 2) 0 && leb (length text / 2) room
+
+-- What decoding into a slice of `room` bytes gives. A wrong length is found before a bad character.
+abbrev pub decode : (value : ℕ → ℕ) → (room : ℕ) → List ℕ → Result (List ℕ) Error
+decode value room text =
+    cond (fits room text)
+      (cond (all_digits value text) (Ok (bytes value text)) (Err InvalidEncoding))
+      (Err InvalidLength)
+
+-- What the slice holds after decoding. If the text fits, then the bytes of every pair are written, also when one
+-- of them is bad, and the rest of the slice stays as it was. Otherwise the slice stays as it was.
+abbrev pub after_decode : (value : ℕ → ℕ) → (text slice : List ℕ) → List ℕ
+after_decode value text slice =
+    cond (fits (length slice) text) (bytes value text ++ drop (length text / 2) slice) slice
+
+-- What `decode_vec` gives: the slice has exactly the room.
+abbrev pub decode_vec : (value : ℕ → ℕ) → List ℕ → Result (List ℕ) Error
+decode_vec value text = decode value (length text / 2) text
+
+-- The alphabet of each module: 0 for `lower`, 1 for `upper` and 2 for `mixed`.
+unfoldable pub value_of : ℕ → ℕ → ℕ
+value_of case c = cond (eqb case 0) (value_lower c) (cond (eqb case 1) (value_upper c) (value_mixed c))
+
+-- What the crate's nibble decoder gives: the value of a digit, and 65535 (the 16 bits of -1) for anything else.
+unfoldable pub wide : ℕ → ℕ
+wide v = cond (ltb v 16) v 65535
+
+-- ---- The crate's arithmetic, which only the code needs
+
+-- `a - b` in 16 bits, wrapping.
+unfoldable pub sub16 : ℕ → ℕ → ℕ
+sub16 a b = (a + 65536 - b) % 65536
+
+-- Its `between`: the high byte of `(below - byte) & (byte - above)`, masked with `byte - offset`.
+unfoldable pub between : (byte below above offset : ℕ) → ℕ
+between byte below above offset = bit_and (bit_and (sub16 below byte) (sub16 byte above) / 256) (sub16 byte offset)

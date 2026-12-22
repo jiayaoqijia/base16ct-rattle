@@ -1,0 +1,51 @@
+// Copyright 2026 The base16ct-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Reads and writes base 16 text, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use base16ct::Error;
+
+ghost { from Rattle.base16ct.specs use decode_vec, digits, value_mixed };
+
+/// Brings a text in either case to lower case, by way of its bytes. The contract says that the result is the lower
+/// case text of exactly the bytes that `mixed` reads, and that it fails just when `mixed` does.
+#[total]
+pub fn tidy(text: &[u8]) -> Result<String, Error>
+    ensures {
+        elim (decode_vec value_mixed text.now) [
+          | Ok bytes ↦ result ≡ Ok (digits false bytes)
+          | Err error ↦ result ≡ Err error
+        ]
+    }
+{
+    match base16ct::mixed::decode_vec(text) {
+        Ok(bytes) => Ok(base16ct::lower::encode_string(&bytes)),
+        Err(error) => Err(error),
+    }
+}
+
+#[unconfined]
+fn main() {
+    let raw = b"\xab\xcd\x12\x34";
+    let mut buf = [0u8; 16];
+
+    assert!(base16ct::lower::decode("abcd1234", &mut buf) == Ok(&raw[..]));
+    assert!(base16ct::lower::encode(raw, &mut buf) == Ok(&b"abcd1234"[..]));
+    assert!(base16ct::lower::encode_str(raw, &mut buf) == Ok("abcd1234"));
+    assert!(base16ct::upper::encode_string(raw) == "ABCD1234");
+    assert!(base16ct::mixed::decode("abCD1234", &mut buf) == Ok(&raw[..]));
+
+    assert!(base16ct::lower::decode("abCD1234", &mut buf) == Err(Error::InvalidEncoding));
+    assert!(base16ct::lower::decode("abc", &mut buf) == Err(Error::InvalidLength));
+    assert!(base16ct::lower::decode("abcd1234", &mut buf[..3]) == Err(Error::InvalidLength));
+
+    for text in ["F9B4CA", "F9B4C", "F9-4CA"] {
+        match tidy(text.as_bytes()) {
+            Ok(text) => println!("{}", text),
+            Err(error) => println!("{}: {}", text, error),
+        }
+    }
+    println!("{}", base16ct::HexDisplay(raw));
+}

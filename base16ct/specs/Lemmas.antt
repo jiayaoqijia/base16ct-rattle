@@ -1,0 +1,183 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions, for callers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.base16ct.specs use
+    all_digits, bytes, decode, decode_vec, digit, digits, fits, pair, value_lower, value_mixed, value_upper
+from Rattle.base16ct.types use Error, InvalidEncoding, InvalidLength
+from RattleGenerated.Prelude use Err, Ok
+from std.Logic use inl, inr, ◌↔◌, ◌⊎◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, map, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every number is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = Unit
+AreBytes (byte ∷ rest) = (byte < 256) × AreBytes rest
+
+-- ---- Encoding
+
+pub length-digits : (u : Bool) (list : List ℕ) → length (digits u list) ≡ 2 * length list
+length-digits u [] = refl
+length-digits u (byte ∷ rest) = omega (length-digits u rest)
+
+-- The text of a whole is that of its parts.
+pub digits-append : (u : Bool) (front back : List ℕ) → digits u (front ++ back) ≡ digits u front ++ digits u back
+digits-append u [] back = refl
+digits-append u (byte ∷ front) back =
+    ap (λ rest. digit u (byte / 16) ∷ digit u (byte % 16) ∷ rest) (digits-append u front back)
+
+-- ---- Decoding undoes encoding
+
+-- Each alphabet reads back the digits that encoding writes. `mixed` reads both cases.
+abbrev pub Reads : (value : ℕ → ℕ) (u : Bool) → Type 0
+Reads value u = (v : ℕ) → v < 16 → value (digit u v) ≡ v
+
+pub lower-reads : Reads value_lower false
+unfolding digit value_lower
+lower-reads v small = grind_qf
+
+pub upper-reads : Reads value_upper true
+unfolding digit value_upper
+upper-reads v small = grind_qf
+
+pub mixed-reads : (u : Bool) → Reads value_mixed u
+unfolding digit value_mixed
+mixed-reads true v small = grind_qf
+mixed-reads false v small = grind_qf
+
+pub bytes-digits : (value : ℕ → ℕ) (u : Bool) (list : List ℕ) → Reads value u → AreBytes list
+    → bytes value (digits u list) ≡ list
+unfolding pair
+bytes-digits value u [] _ _ = refl
+bytes-digits value u (byte ∷ rest) reads fine =
+    let high : value (digit u (byte / 16)) ≡ byte / 16 = reads (byte / 16) (omega (fine.0)) in
+    let low : value (digit u (byte % 16)) ≡ byte % 16 = reads (byte % 16) omega in
+    let here : pair (value (digit u (byte / 16))) (value (digit u (byte % 16))) ≡ byte =
+      rw (high, low) (grind (fine.0)) in
+    rw here (ap (λ l. byte ∷ l) (bytes-digits value u rest reads fine.1))
+
+pub digits-good : (value : ℕ → ℕ) (u : Bool) (list : List ℕ) → Reads value u → AreBytes list
+    → all_digits value (digits u list) ≡ true
+digits-good value u [] _ _ = refl
+digits-good value u (byte ∷ rest) reads fine =
+    let high : ltb (value (digit u (byte / 16))) 16 ≡ true = rw (reads (byte / 16) (omega (fine.0))) (grind (fine.0)) in
+    let low : ltb (value (digit u (byte % 16))) 16 ≡ true = rw (reads (byte % 16) omega) grind in
+    rw (high, low) (digits-good value u rest reads fine.1)
+
+-- A slice with room for the bytes gets them back.
+pub decode-digits : (value : ℕ → ℕ) (u : Bool) (room : ℕ) (list : List ℕ) → Reads value u → AreBytes list
+    → length list ≤ room → decode value room (digits u list) ≡ Ok list
+unfolding fits
+decode-digits value u room list reads fine small =
+    let size : length (digits u list) ≡ 2 * length list = length-digits u list in
+    let fit : (eqb (length (digits u list) % 2) 0 && leb (length (digits u list) / 2) room) ≡ true =
+      rw size (grind (small)) in
+    rw (fit, digits-good value u list reads fine, bytes-digits value u list reads fine) refl
+
+pub decode_vec-digits : (value : ℕ → ℕ) (u : Bool) (list : List ℕ) → Reads value u → AreBytes list
+    → decode_vec value (digits u list) ≡ Ok list
+decode_vec-digits value u list reads fine =
+    decode-digits value u (length (digits u list) / 2) list reads fine (omega (length-digits u list))
+
+-- ---- Exactly which texts are taken
+
+parts : (f g : Bool) (bs b : List ℕ)
+    → cond f (cond g (Ok bs) (Err InvalidEncoding)) (Err InvalidLength) ≡ Ok b
+    → (f ≡ true) × (g ≡ true) × (b ≡ bs)
+parts true true bs b e = (refl, refl, cc only e)
+parts true false bs b e = absurd (cc only e)
+parts false g bs b e = absurd (cc only e)
+
+-- A text is taken if and only if it fits, and every character is a digit. Then it gives the bytes of its pairs.
+pub decode-ok : (value : ℕ → ℕ) (room : ℕ) (text list : List ℕ) → decode value room text ≡ Ok list
+    → (fits room text ≡ true) × (all_digits value text ≡ true) × (list ≡ bytes value text)
+decode-ok value room text list is = parts (fits room text) (all_digits value text) (bytes value text) list is
+
+pub decode-takes : (value : ℕ → ℕ) (room : ℕ) (text : List ℕ) → fits room text ≡ true
+    → all_digits value text ≡ true → decode value room text ≡ Ok (bytes value text)
+decode-takes value room text fit good = rw (fit, good) refl
+
+-- `fits` says just this.
+pub fits-is : (room : ℕ) (text : List ℕ)
+    → (fits room text ≡ true) ↔ ((length text % 2 ≡ 0) × (length text / 2 ≤ room))
+unfolding fits
+fits-is room text = (λ e. (grind (e), grind (e)), λ both. grind (both.0, both.1))
+
+-- A text that isn't taken has a character that isn't a digit, and here is one.
+pub bad-digit : (value : ℕ → ℕ) (text : List ℕ) → all_digits value text ≡ false
+    → (i c : ℕ) × (get_elem? text i ≡ some c) × (16 ≤ value c)
+bad-digit value [] e = absurd (cc only e)
+bad-digit value (c ∷ rest) e =
+    let cases : (value c < 16) ⊎ (16 ≤ value c) = omega in
+    elim cases [
+      | inl small ↦
+          let here : ltb (value c) 16 ≡ true = grind (small) in
+          let found = bad-digit value rest (rw here at e) in
+          (suc found.0, found.1, found.2, found.3)
+      | inr big ↦ (0, c, refl, big)
+    ]
+
+-- Why a text is refused: its length, or else a character that isn't a digit.
+pub refused : (value : ℕ → ℕ) (room : ℕ) (text : List ℕ) (e : Error) → decode value room text ≡ Err e
+    → ((e ≡ InvalidLength) × (fits room text ≡ false))
+      ⊎ ((e ≡ InvalidEncoding) × (fits room text ≡ true) × (all_digits value text ≡ false))
+refused value room text e is =
+    let is' : cond (fits room text) (cond (all_digits value text) (Ok (bytes value text)) (Err InvalidEncoding))
+        (Err InvalidLength) ≡ Err e = is in
+    go (fits room text) refl (all_digits value text) refl is'
+  where
+    go : (f : Bool) → fits room text ≡ f → (g : Bool) → all_digits value text ≡ g
+        → cond f (cond g (Ok (bytes value text)) (Err InvalidEncoding)) (Err InvalidLength) ≡ Err e
+        → ((e ≡ InvalidLength) × (fits room text ≡ false))
+          ⊎ ((e ≡ InvalidEncoding) × (fits room text ≡ true) × (all_digits value text ≡ false))
+    go true fit true good it = absurd (cc only it)
+    go true fit false bad it = inr (cc only it, fit, bad)
+    go false misfit g _ it = inl (cc only it, misfit)
+
+-- ---- Lower and upper case take only their own digits
+
+pub lower-digit : (c : ℕ) → value_lower c < 16 → digit false (value_lower c) ≡ c
+unfolding digit value_lower
+lower-digit c small = grind_qf
+
+pub upper-digit : (c : ℕ) → value_upper c < 16 → digit true (value_upper c) ≡ c
+unfolding digit value_upper
+upper-digit c small = grind_qf
+
+abbrev pub Writes : (value : ℕ → ℕ) (u : Bool) → Type 0
+Writes value u = (c : ℕ) → value c < 16 → digit u (value c) ≡ c
+
+pub digits-bytes : (value : ℕ → ℕ) (u : Bool) (text : List ℕ) → Writes value u → length text % 2 ≡ 0
+    → all_digits value text ≡ true → digits u (bytes value text) ≡ text
+unfolding pair
+digits-bytes value u [] _ _ _ = refl
+digits-bytes value u (_ ∷ []) _ even _ = absurd omega
+digits-bytes value u (high ∷ low ∷ rest) writes even good =
+    let h : value high < 16 = grind (good) in
+    let l : value low < 16 = grind (good) in
+    let byte : pair (value high) (value low) ≡ value high * 16 + value low = grind in
+    let up : (value high * 16 + value low) / 16 ≡ value high = omega in
+    let down : (value high * 16 + value low) % 16 ≡ value low = omega in
+    rw (byte, up, down, writes high h, writes low l)
+      (ap (λ it. high ∷ low ∷ it) (digits-bytes value u rest writes omega (grind (good))))
+
+-- What `lower` takes is the text that `encode` writes, and nothing else. The same holds for `upper`.
+pub lower-canonical : (room : ℕ) (text list : List ℕ) → decode value_lower room text ≡ Ok list
+    → digits false list ≡ text
+lower-canonical room text list is =
+    let ok = decode-ok value_lower room text list is in
+    ap (digits false) ok.2 ∙ digits-bytes value_lower false text lower-digit (((fits-is room text).0 ok.0).0) ok.1
+
+pub upper-canonical : (room : ℕ) (text list : List ℕ) → decode value_upper room text ≡ Ok list
+    → digits true list ≡ text
+upper-canonical room text list is =
+    let ok = decode-ok value_upper room text list is in
+    ap (digits true) ok.2 ∙ digits-bytes value_upper true text upper-digit (((fits-is room text).0 ok.0).0) ok.1
+

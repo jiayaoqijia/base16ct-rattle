@@ -1,0 +1,164 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The crate's arithmetic on one digit gives the right value. A character has only 256 values, and a digit 17, so the
+-- proof checker tries each of them.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.base16ct.specs use between, digit, pair, sub16, value_lower, value_mixed, value_upper, wide
+from native.Bool use eqb, eqb-eq-true_iff, ltb
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every number below `n` passes the test.
+abbrev below : ℕ → (ℕ → Bool) → Bool
+below zero f = true
+below (suc n) f = f n && below n f
+
+and-left : (a b : Bool) → (a && b) ≡ true → a ≡ true
+and-left true b _ = refl
+and-left false b e = absurd (cc only e)
+
+and-right : (a b : Bool) → (a && b) ≡ true → b ≡ true
+and-right true b e = e
+and-right false b e = absurd (cc only e)
+
+passes : (n : ℕ) (f : ℕ → Bool) → below n f ≡ true → (k : ℕ) → k < n → f k ≡ true
+passes zero f _ k small = absurd omega
+passes (suc n) f all k small =
+    let cases : (k ≡ n) ⊎ (k < n) = omega in
+    elim cases [
+      | inl same ↦ ap f same ∙ and-left (f n) (below n f) all
+      | inr less ↦ passes n f (and-right (f n) (below n f) all) k less
+    ]
+
+same : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+same a b e = (eqb-eq-true_iff a b).0 e
+
+-- ---- Encoding
+
+abbrev encoded : (gap src : ℕ) → ℕ
+encoded gap src = src + 48 + bit_and (sub16 57 (src + 48) / 256) gap
+
+encode-table : (u : Bool) → below 16 (λ v. eqb (encoded (cond u 7 39) v) (digit u v)) ≡ true
+unfolding digit sub16
+encode-table true = refl
+encode-table false = refl
+
+pub encode-is : (u : Bool) (v : ℕ) → v < 16 → encoded (cond u 7 39) v ≡ digit u v
+encode-is u v small = same _ _ (passes 16 (λ v. eqb (encoded (cond u 7 39) v) (digit u v)) (encode-table u) v small)
+
+-- ---- Decoding
+
+abbrev lower : ℕ → ℕ
+lower b = ((65535 + between b 47 58 47) % 2 ^ 16 + between b 96 103 86) % 2 ^ 16
+
+abbrev upper : ℕ → ℕ
+upper b = ((65535 + between b 47 58 47) % 2 ^ 16 + between b 64 71 54) % 2 ^ 16
+
+abbrev mixed : ℕ → ℕ
+mixed b = (((65535 + between b 47 58 47) % 2 ^ 16 + between b 64 71 54) % 2 ^ 16 + between b 96 103 86) % 2 ^ 16
+
+lower-table : below 256 (λ b. eqb (lower b) (wide (value_lower b))) ≡ true
+unfolding between sub16 wide value_lower
+lower-table = refl
+
+upper-table : below 256 (λ b. eqb (upper b) (wide (value_upper b))) ≡ true
+unfolding between sub16 wide value_upper
+upper-table = refl
+
+mixed-table : below 256 (λ b. eqb (mixed b) (wide (value_mixed b))) ≡ true
+unfolding between sub16 wide value_mixed
+mixed-table = refl
+
+pub lower-is : (b : ℕ) → b < 256 → lower b ≡ wide (value_lower b)
+lower-is b small = same _ _ (passes 256 (λ b. eqb (lower b) (wide (value_lower b))) lower-table b small)
+
+pub upper-is : (b : ℕ) → b < 256 → upper b ≡ wide (value_upper b)
+upper-is b small = same _ _ (passes 256 (λ b. eqb (upper b) (wide (value_upper b))) upper-table b small)
+
+pub mixed-is : (b : ℕ) → b < 256 → mixed b ≡ wide (value_mixed b)
+mixed-is b small = same _ _ (passes 256 (λ b. eqb (mixed b) (wide (value_mixed b))) mixed-table b small)
+
+-- ---- Two digits make a byte
+
+abbrev joined : (v w : ℕ) → ℕ
+joined v w = bit_or (wide v * 2 ^ 4 % 2 ^ 16) (wide w)
+
+abbrev pair-check : (v w : ℕ) → Bool
+pair-check v w =
+    eqb (joined v w / 2 ^ 8) (cond (ltb v 16 && ltb w 16) 0 255) && eqb (joined v w % 2 ^ 8) (pair v w)
+
+pair-table : below 17 (λ v. below 17 (λ w. pair-check v w)) ≡ true
+unfolding wide pair
+pair-table = refl
+
+pair-holds : (v w : ℕ) → v ≤ 16 → w ≤ 16 → pair-check v w ≡ true
+pair-holds v w small small' =
+    passes 17 (λ w. pair-check v w) (passes 17 (λ v. below 17 (λ w. pair-check v w)) pair-table v omega) w omega
+
+pub high-byte : (v w : ℕ) → v ≤ 16 → w ≤ 16 → joined v w / 2 ^ 8 ≡ cond (ltb v 16 && ltb w 16) 0 255
+high-byte v w small small' = same _ _ (and-left _ _ (pair-holds v w small small'))
+
+pub low-byte : (v w : ℕ) → v ≤ 16 → w ≤ 16 → joined v w % 2 ^ 8 ≡ pair v w
+low-byte v w small small' = same _ _ (and-right _ _ (pair-holds v w small small'))
+
+-- The error so far is 0 or 255.
+pub errors : (a b : Bool) → bit_or (cond a 0 255) (cond b 0 255) ≡ cond (a && b) 0 255
+errors true true = refl
+errors true false = refl
+errors false true = refl
+errors false false = refl
+
+-- ---- The steps of the code
+
+pub between-is : (byte below above offset a b c : ℕ)
+    → a ≡ (below + 2 ^ 16 - byte) % 2 ^ 16
+    → b ≡ (byte + 2 ^ 16 - above) % 2 ^ 16
+    → c ≡ (byte + 2 ^ 16 - offset) % 2 ^ 16
+    → bit_and (bit_and a b / 2 ^ 8) c ≡ between byte below above offset
+unfolding between sub16
+between-is byte below above offset a b c ea eb ec = rw (ea, eb, ec) refl
+
+pub encode-steps : (u : Bool) (src gap ret w ret' : ℕ)
+    → src < 16
+    → gap ≡ cond u 7 39
+    → ret ≡ src + 48
+    → w ≡ (57 + 2 ^ 16 - ret) % 2 ^ 16
+    → ret' ≡ ret + bit_and (w / 2 ^ 8) gap
+    → ret' ≡ digit u src
+unfolding sub16
+encode-steps u src gap ret w ret' small e_gap e_ret e_w e_ret' = e_ret' ∙ rw (e_w, e_gap, e_ret) (encode-is u src small)
+
+pub lower-steps : (src b x r y r' : ℕ)
+    → src < 2 ^ 8
+    → b ≡ src
+    → x ≡ between b 47 58 47
+    → r ≡ (65535 + x) % 2 ^ 16
+    → y ≡ between b 96 103 86
+    → r' ≡ (r + y) % 2 ^ 16
+    → r' ≡ wide (value_lower src)
+lower-steps src b x r y r' small eb ex er ey er' = er' ∙ rw (er, ex, ey, eb) (lower-is src small)
+
+pub upper-steps : (src b x r y r' : ℕ)
+    → src < 2 ^ 8
+    → b ≡ src
+    → x ≡ between b 47 58 47
+    → r ≡ (65535 + x) % 2 ^ 16
+    → y ≡ between b 64 71 54
+    → r' ≡ (r + y) % 2 ^ 16
+    → r' ≡ wide (value_upper src)
+upper-steps src b x r y r' small eb ex er ey er' = er' ∙ rw (er, ex, ey, eb) (upper-is src small)
+
+pub mixed-steps : (src b x r y r' z r'' : ℕ)
+    → src < 2 ^ 8
+    → b ≡ src
+    → x ≡ between b 47 58 47
+    → r ≡ (65535 + x) % 2 ^ 16
+    → y ≡ between b 64 71 54
+    → r' ≡ (r + y) % 2 ^ 16
+    → z ≡ between b 96 103 86
+    → r'' ≡ (r' + z) % 2 ^ 16
+    → r'' ≡ wide (value_mixed src)
+mixed-steps src b x r y r' z r'' small eb ex er ey er' ez er'' = er'' ∙ rw (er', er, ex, ey, ez, eb) (mixed-is src small)

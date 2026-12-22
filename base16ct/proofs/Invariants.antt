@@ -1,0 +1,31 @@
+-- Copyright 2026 The base16ct-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌*◌, ◌-◌, ◌≤◌
+use Rattle.base16ct.crate.given {𝓁} as asked_for
+from Rattle.base16ct.specs use all_digits, bytes, digits, value_of
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub write : asked_for.write-given
+write = record {
+  bytes = λ now.
+    (now.i ≤ length now.src.now)
+    × (now.dst.old ≡ digits now.is_upper (take now.i now.src.now) ++ drop (2 * now.i) now.args.dst.old);
+  bytes-measure = λ now. length now.src - now.i;
+}
+
+abbrev pub decode_inner : asked_for.decode_inner-given
+decode_inner = record {
+  pairs = λ now.
+    (now.i ≤ now.n)
+    × (now.err ≡ cond (all_digits (value_of now.case) (take (2 * now.i) now.src.now)) 0 255)
+    × (now.dst.old ≡ take now.i (bytes (value_of now.case) now.src.now) ++ drop now.i now.args.dst.old);
+  pairs-measure = λ now. now.n - now.i;
+}
